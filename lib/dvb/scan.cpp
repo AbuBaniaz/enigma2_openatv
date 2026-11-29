@@ -1133,6 +1133,12 @@ void eDVBScan::channelDone()
 							T2DeliverySystemDescriptor &d = (T2DeliverySystemDescriptor&)**desc;
 							t2transponder.set(d);
 
+							// T2-only NIT entries carry no TERRESTRIAL_DELIVERY_SYSTEM_DESCRIPTOR, so ns is still 0
+							// here and the LOGICAL_CHANNEL_DESCRIPTOR handler would drop their LCNs (and da.au).
+							// Use the same terrestrial namespace the T case produces (see buildNamespace()).
+							if (ns.get() == 0)
+								ns = buildNamespace(onid, tsid, 0xEEEE0000);
+
 							for (T2CellConstIterator cell = d.getCells()->begin();
 								cell != d.getCells()->end(); ++cell)
 							{
