@@ -243,6 +243,57 @@ class NimSetup(Screen, ConfigListScreen, ServiceStopScreen, ProtectedScreen):
 		self.tunerTemplateSnapshot = []
 		self.tunerTemplateSource = None
 
+	def getCombinedCableTerrestrialPartners(self):
+		# A combined tuner (e.g. "Tuner I - J") is two frontends behind one physical C/T input,
+		# linked internally. Only C/T switching tuners of the same model are treated as partners.
+		if not self.isCableTerrestrialMultiType() or self.nim.isFBCLink():
+			return []
+		# Tuners with a declared shared C/T input group (e.g. Dreambox triple tuners) switch reception types
+		# independently and are handled elsewhere. Never touch them here.
+		if getattr(self.nim, "sharedCTInput", -1) >= 0 or getattr(self.nim, "sharedSatInput", -1) >= 0:
+			return []
+		templateTypes = self.cableTerrestrialTypes(self.nim)
+		partners = []
+		for other in nimmanager.nim_slots:
+			if other.slot == self.slotid or other.isFBCLink() or other.description != self.nim.description or self.cableTerrestrialTypes(other) != templateTypes or not other.isMultiType():
+				continue
+			if getattr(other, "sharedCTInput", -1) >= 0 or getattr(other, "sharedSatInput", -1) >= 0:
+				continue
+			if other.internallyConnectableTo() == self.slotid or self.nim.internallyConnectableTo() == other.slot:
+				partners.append(other)
+		return partners
+
+	def saveToCombinedCableTerrestrialPartners(self):
+		# Runs whenever this tuner is saved, whether or not a value changed.
+		partners = self.getCombinedCableTerrestrialPartners()
+		if not partners:
+			return
+		templateTypes = self.cableTerrestrialTypes(self.nim)
+		for partner in partners:
+			for receptionType in templateTypes:
+				sectionName = receptionType.lower().replace("-", "")
+				sourceSection = getattr(self.nimConfig, sectionName)
+				targetSection = getattr(partner.config, sectionName)
+				for name, sourceElement in sourceSection.content.items.items():
+					targetElement = targetSection.content.items.get(name)
+					if targetElement is None or not hasattr(sourceElement, "value") or not hasattr(targetElement, "value"):
+						continue
+					targetElement.setValue(deepcopy(sourceElement.value))
+					targetElement.save()
+				if sourceSection.configMode.value != "nothing":
+					targetSection.settingsConfigured.value = True
+					targetSection.settingsConfigured.save()
+			# The tuner level settings are shared too: the active reception type and the signal stats option.
+			for name in ("multiType", "force_legacy_signal_stats"):
+				sourceElement = self.nimConfig.content.items.get(name)
+				targetElement = partner.config.content.items.get(name)
+				if sourceElement is None or targetElement is None or not hasattr(sourceElement, "value") or not hasattr(targetElement, "value"):
+					continue
+				targetElement.setValue(deepcopy(sourceElement.value))
+				targetElement.save()
+			print(f"[SatConfig] Copied DVB-C/T settings from {self.nim.slot_name} to its combined partner {partner.slot_name}.")
+		nimmanager.sec.update()  # Apply the partner's reception types to its frontend.
+
 	def markCableTerrestrialConfigured(self):
 		templateTypes = self.cableTerrestrialTypes(self.nim)
 		activeTypes = [receptionType for receptionType in templateTypes if getattr(self.nimConfig, receptionType.lower().replace("-", "")).configMode.value != "nothing"]
@@ -1378,6 +1429,7 @@ class NimSetup(Screen, ConfigListScreen, ServiceStopScreen, ProtectedScreen):
 		if not self.run():
 			return
 		self.saveCableTerrestrialTemplate()
+		self.saveToCombinedCableTerrestrialPartners()
 		self.markCableTerrestrialConfigured()
 		new_configured_sats = nimmanager.getConfiguredSats()
 		self.unconfed_sats = old_configured_sats - new_configured_sats
