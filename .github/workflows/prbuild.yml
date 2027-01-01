@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.repository == 'openatv/enigma2'
     name: Build and Analyze
     runs-on: ubuntu-24.04
     container:
